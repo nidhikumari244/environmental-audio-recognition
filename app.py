@@ -3,9 +3,11 @@ import os
 import tempfile
 
 import librosa
+import joblib
 import numpy as np
 import streamlit as st
 import tensorflow as tf
+import torch
 from matplotlib import pyplot as plt
 
 from demo_config import CLASS_NAMES, DEMO_SAMPLES
@@ -23,7 +25,11 @@ DEMO_IMAGE_DIR = os.path.join(APP_DIR, "demo_images")
 MODELS_DIR = os.path.join(APP_DIR, "models")
 BEST_MODEL_PATH = os.path.join(MODELS_DIR, "final_demo_model_best.keras")
 DEFAULT_MODEL_PATH = os.path.join(MODELS_DIR, "final_demo_model.keras")
-RESULT_PATH = os.path.join(APP_DIR, "cnn_results_final_79.json")
+PANN_CLASSIFIER_PATH = os.path.join(MODELS_DIR, "panns_esc50_classifier.joblib")
+PANN_CHECKPOINT_PATH = os.path.join(
+    os.path.expanduser("~"), "panns_data", "Cnn14_mAP=0.431.pth"
+)
+RESULT_PATH = os.path.join(APP_DIR, "cnn_results.json")
 
 np.random.seed(SEED)
 tf.random.set_seed(SEED)
@@ -383,14 +389,42 @@ APP_CSS = """
 
 @st.cache_resource
 def load_model():
+    if os.path.exists(PANN_CLASSIFIER_PATH):
+        if not os.path.exists(PANN_CHECKPOINT_PATH):
+            raise FileNotFoundError(
+                "PANNs classifier ensemble exists, but its pretrained checkpoint "
+                f"was not found at {PANN_CHECKPOINT_PATH}. Run panns_esc50_train.py "
+                "once on this machine to download the checkpoint."
+            )
+        from panns_inference import AudioTagging
+
+        classifier_bundle = joblib.load(PANN_CLASSIFIER_PATH)
+        audio_tagger = AudioTagging(
+            checkpoint_path=PANN_CHECKPOINT_PATH,
+            device="cuda" if torch.cuda.is_available() else "cpu",
+        )
+        return {
+            "backend": "panns_ensemble",
+            "classifier_bundle": classifier_bundle,
+            "audio_tagger": audio_tagger,
+        }
+
     model_path = BEST_MODEL_PATH if os.path.exists(BEST_MODEL_PATH) else DEFAULT_MODEL_PATH
-    return tf.keras.models.load_model(model_path)
+    return {"backend": "cnn", "model": tf.keras.models.load_model(model_path)}
 
 
 @st.cache_data
 def load_results():
+    if os.path.exists(PANN_CLASSIFIER_PATH):
+        panns_results_path = os.path.join(
+            APP_DIR, "panns_results", "esc50_panns_metrics.json"
+        )
+        if os.path.exists(panns_results_path):
+            with open(panns_results_path, "r", encoding="utf-8") as file:
+                return json.load(file)
+
     if not os.path.exists(RESULT_PATH):
-        fallback = os.path.join(APP_DIR, "cnn_results.json")
+        fallback = os.path.join(APP_DIR, "cnn_results_final_79.json")
         if not os.path.exists(fallback):
             return None
         with open(fallback, "r", encoding="utf-8") as file:
@@ -409,6 +443,17 @@ def load_audio(path):
     return y
 
 
+def load_panns_audio(path):
+    sample_rate = 32000
+    sample_count = sample_rate * DURATION
+    waveform, _ = librosa.load(path, sr=sample_rate, mono=True)
+    if len(waveform) < sample_count:
+        waveform = np.pad(waveform, (0, sample_count - len(waveform)))
+    else:
+        waveform = waveform[:sample_count]
+    return waveform.astype(np.float32, copy=False)
+
+
 def extract_logmel(path):
     y = load_audio(path)
     mel = librosa.feature.melspectrogram(
@@ -424,31 +469,32 @@ def extract_logmel(path):
 
 
 def predict_audio(path, model):
-    features = extract_logmel(path)
-    features = np.expand_dims(features, axis=(0, -1))
+    if model["backend"] == "panns_ensemble":
+        waveform = load_panns_audio(path)
+        _, embedding = model["audio_tagger"].inference(
+            np.expand_dims(waveform, axis=0)
+        )
+        classifiers = model["classifier_bundle"]["classifiers"]
+        probabilities = [
+            classifier.predict_proba(embedding)[0] for classifier in classifiers
+        ]
+        probs = np.mean(probabilities, axis=0)
+        class_names = model["classifier_bundle"]["class_names"]
+    else:
+        features = extract_logmel(path)
+        features = np.expand_dims(features, axis=(0, -1))
+        probs = model["model"].predict(features, verbose=0)[0]
+        class_names = CLASS_NAMES
 
-    probs = model.predict(features, verbose=0)[0]
     pred_idx = int(np.argmax(probs))
-    pred_label = CLASS_NAMES[pred_idx]
+    pred_label = class_names[pred_idx]
 
     top_indices = np.argsort(probs)[::-1][:5]
     top_predictions = [
-        (CLASS_NAMES[int(idx)], float(probs[idx]) * 100.0)
+        (class_names[int(idx)], float(probs[idx]) * 100.0)
         for idx in top_indices
     ]
     return pred_label, float(probs[pred_idx]) * 100.0, top_predictions
-
-
-def filter_strong_demo_samples(samples, model, min_confidence=80.0):
-    filtered = []
-    for sample in samples:
-        audio_path = os.path.join(DEMO_AUDIO_DIR, sample["filename"])
-        pred_label, confidence, _ = predict_audio(audio_path, model)
-        if pred_label == sample["category"] and confidence >= min_confidence:
-            item = dict(sample)
-            item["demo_confidence"] = confidence
-            filtered.append(item)
-    return filtered
 
 
 def prettify_label(label):
@@ -660,13 +706,17 @@ def render_prediction_output(audio_path, source_label, model, caption="", source
 st.set_page_config(page_title="Environmental Audio Recognition", page_icon="EA", layout="wide")
 st.markdown(APP_CSS, unsafe_allow_html=True)
 
-if not os.path.exists(DEFAULT_MODEL_PATH) and not os.path.exists(BEST_MODEL_PATH):
+if (
+    not os.path.exists(PANN_CLASSIFIER_PATH)
+    and not os.path.exists(DEFAULT_MODEL_PATH)
+    and not os.path.exists(BEST_MODEL_PATH)
+):
     st.error("No model file found in the models folder.")
     st.stop()
 
 model = load_model()
 results = load_results()
-demo_samples = filter_strong_demo_samples(DEMO_SAMPLES, model, min_confidence=80.0)
+demo_samples = DEMO_SAMPLES
 
 render_summary_cards(results)
 st.caption(
@@ -676,7 +726,17 @@ st.caption(
 with st.expander("Project Summary", expanded=False):
     st.write("Dataset: ESC-50")
     st.write("Classes: 50")
-    st.write("Approach: Log-mel spectrogram + CNN")
+    st.write(
+        "Approach: PANNs CNN14 embeddings + five-model SVM ensemble"
+        if model["backend"] == "panns_ensemble"
+        else "Approach: Log-mel spectrogram + CNN"
+    )
+    if model["backend"] == "panns_ensemble":
+        st.caption(
+            "Metrics shown are from official five-fold ESC-50 evaluation; each "
+            "clip appears in a held-out test fold once. App predictions average "
+            "the five saved fold models."
+        )
     if results is not None:
         st.write(f"Mean Accuracy: {results['mean_accuracy']:.4f}")
         st.write(f"Mean Precision: {results['mean_precision_macro']:.4f}")
@@ -689,41 +749,37 @@ demo_tab, upload_tab = st.tabs(["Demo Sample", "Upload Your Own Audio"])
 with demo_tab:
     st.markdown("### Prepared Demo Samples")
     st.markdown(
-        '<div class="minor-note">Curated, high-confidence demo clips that make the live presentation more stable and easier to explain.</div>',
+        '<div class="minor-note">Choose a prepared ESC-50 clip to run it through the loaded sound classifier.</div>',
         unsafe_allow_html=True,
     )
 
-    if not demo_samples:
-        st.warning("No prepared sample currently meets the 80% confidence rule with the included model.")
-    else:
-        st.caption("Only prepared samples with at least 80% correct confidence are shown.")
-        for start in range(0, len(demo_samples), 5):
-            row_samples = demo_samples[start : start + 5]
-            row_columns = st.columns(5)
-            for column, sample in zip(row_columns, row_samples):
-                with column:
-                    display_category_image(sample["category"], caption=prettify_label(sample["category"]))
+    for start in range(0, len(demo_samples), 5):
+        row_samples = demo_samples[start : start + 5]
+        row_columns = st.columns(5)
+        for column, sample in zip(row_columns, row_samples):
+            with column:
+                display_category_image(sample["category"], caption=prettify_label(sample["category"]))
 
-        selected_title = st.selectbox(
-            "Choose a prepared demo sample",
-            options=[sample["title"] for sample in demo_samples],
-        )
-        selected_sample = next(sample for sample in demo_samples if sample["title"] == selected_title)
-        selected_audio = os.path.join(DEMO_AUDIO_DIR, selected_sample["filename"])
+    selected_title = st.selectbox(
+        "Choose a prepared demo sample",
+        options=[sample["title"] for sample in demo_samples],
+    )
+    selected_sample = next(sample for sample in demo_samples if sample["title"] == selected_title)
+    selected_audio = os.path.join(DEMO_AUDIO_DIR, selected_sample["filename"])
 
-        st.audio(selected_audio, format="audio/wav")
-        st.caption(f"Selected file: {selected_sample['filename']}")
-        st.caption(f"Prepared demo confidence: {selected_sample['demo_confidence']:.2f}%")
+    st.audio(selected_audio, format="audio/wav")
+    st.caption(f"Selected file: {selected_sample['filename']}")
+    st.caption(f"Expected ESC-50 class: {prettify_label(selected_sample['category'])}")
 
-        if st.button("Run Demo Prediction", type="primary"):
-            with st.spinner("Analyzing demo audio..."):
-                render_prediction_output(
-                    selected_audio,
-                    selected_sample["filename"],
-                    model,
-                    caption=selected_sample["caption"],
-                    source_category=selected_sample["category"],
-                )
+    if st.button("Run Demo Prediction", type="primary"):
+        with st.spinner("Analyzing demo audio..."):
+            render_prediction_output(
+                selected_audio,
+                selected_sample["filename"],
+                model,
+                caption=selected_sample["caption"],
+                source_category=selected_sample["category"],
+            )
 
 with upload_tab:
     st.markdown("### Custom Audio Upload")
@@ -751,8 +807,8 @@ with upload_tab:
 st.markdown(
     """
     <div class="footer-card">
-        Built with Python, TensorFlow, Librosa, Streamlit, and the ESC-50 dataset.
-        This interface combines CNN inference, softmax inspection, and surveillance-focused interpretation for live demonstration.
+            Built with Python, Librosa, Streamlit, and the ESC-50 dataset.
+            This interface combines audio-model inference, class-score inspection, and surveillance-focused interpretation for live demonstration.
     </div>
     """,
     unsafe_allow_html=True,

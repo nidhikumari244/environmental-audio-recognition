@@ -2,6 +2,12 @@ streamlit
 tensorflow
 librosa
 numpy
+pandas
+scikit-learn
+torch
+transformers
+joblib
+panns-inference
 matplotlib
 soundfile
 soxr
