@@ -14,7 +14,7 @@ The evaluation report, fold metrics, and aggregate confusion matrix are in `pann
 - `demo_config.py` - class names and prepared demo samples
 - `demo_audio/` - 15 prepared demo WAV files
 - `demo_images/` - representative demo images
-- `models/` - saved CNN fallback models
+- `models/` - PANNs SVM bundle and saved CNN fallback models
 - `cnn_results.json` - current evaluation metrics displayed by the app
 - `cnn_results_final_79.json` - previously reported baseline metrics
 - `panns_results/` - PANNs fold metrics, confusion matrix, and Excel report
