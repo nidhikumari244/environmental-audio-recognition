@@ -21,7 +21,7 @@ The evaluation report, fold metrics, and aggregate confusion matrix are in `pann
 - `poster/` - project poster in PDF and editable PowerPoint formats
 - `PANNS_CNN14_ALGORITHM_AND_ARCHITECTURE.pdf` - PANNs CNN14 architecture documentation
 
-The PANNs SVM bundle (`models/panns_esc50_classifier.joblib`, about 75 MB) is included so the deployed app can use PANNs. The ESC-50 audio dataset, pretrained PANNs checkpoint, and extracted feature caches are not included. When the app starts, `panns-inference` downloads the roughly 312 MB AudioSet checkpoint to the user's home cache if it is missing, so the first startup can take longer and requires internet access.
+The PANNs SVM bundle (`models/panns_esc50_classifier.joblib`, about 75 MB) is included so the deployed app can use PANNs. The ESC-50 audio dataset, pretrained PANNs checkpoint, and extracted feature caches are not included. On startup, the app downloads the AudioSet labels CSV and roughly 312 MB checkpoint to the user's home cache if they are missing, so the first startup can take longer and requires internet access.
 
 ## Retrain the multi-kernel model
 

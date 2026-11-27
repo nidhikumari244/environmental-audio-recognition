@@ -11,6 +11,7 @@ import torch
 from matplotlib import pyplot as plt
 
 from demo_config import CLASS_NAMES, DEMO_SAMPLES
+from panns_assets import PANN_CHECKPOINT_PATH, ensure_panns_assets
 
 
 SEED = 42
@@ -26,9 +27,6 @@ MODELS_DIR = os.path.join(APP_DIR, "models")
 BEST_MODEL_PATH = os.path.join(MODELS_DIR, "final_demo_model_best.keras")
 DEFAULT_MODEL_PATH = os.path.join(MODELS_DIR, "final_demo_model.keras")
 PANN_CLASSIFIER_PATH = os.path.join(MODELS_DIR, "panns_esc50_classifier.joblib")
-PANN_CHECKPOINT_PATH = os.path.join(
-    os.path.expanduser("~"), "panns_data", "Cnn14_mAP=0.431.pth"
-)
 RESULT_PATH = os.path.join(APP_DIR, "cnn_results.json")
 
 np.random.seed(SEED)
@@ -390,11 +388,12 @@ APP_CSS = """
 @st.cache_resource
 def load_model():
     if os.path.exists(PANN_CLASSIFIER_PATH):
+        ensure_panns_assets()
         from panns_inference import AudioTagging
 
         classifier_bundle = joblib.load(PANN_CLASSIFIER_PATH)
         audio_tagger = AudioTagging(
-            checkpoint_path=PANN_CHECKPOINT_PATH,
+            checkpoint_path=str(PANN_CHECKPOINT_PATH),
             device="cuda" if torch.cuda.is_available() else "cpu",
         )
         return {

@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import urllib.request
 from pathlib import Path
 
 import joblib
@@ -22,6 +21,8 @@ from sklearn.model_selection import StratifiedShuffleSplit
 from sklearn.svm import SVC
 import torch
 
+from panns_assets import PANN_CHECKPOINT_PATH, ensure_panns_assets
+
 
 MODEL_ID = "PANNs-Cnn14-AudioSet"
 SAMPLE_RATE = 32_000
@@ -34,17 +35,6 @@ FEATURES_METADATA_PATH = OUTPUT_DIR / "esc50_panns_cnn14_embeddings.json"
 METRICS_PATH = OUTPUT_DIR / "esc50_panns_metrics.json"
 CLASSIFIER_PATH = PROJECT_DIR / "models" / "panns_esc50_classifier.joblib"
 CONFUSION_MATRIX_PATH = OUTPUT_DIR / "esc50_panns_confusion_matrix.csv"
-PANN_DATA_DIR = Path.home() / "panns_data"
-PANN_CHECKPOINT_PATH = PANN_DATA_DIR / "Cnn14_mAP=0.431.pth"
-AUDIOSET_LABELS_PATH = PANN_DATA_DIR / "class_labels_indices.csv"
-CHECKPOINT_URL = (
-    "https://zenodo.org/record/3987831/files/"
-    "Cnn14_mAP%3D0.431.pth?download=1"
-)
-AUDIOSET_LABELS_URL = (
-    "https://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/"
-    "class_labels_indices.csv"
-)
 FEATURE_VERSION = 1
 INNER_VALIDATION_FRACTION = 0.25
 
@@ -77,36 +67,6 @@ def parse_args():
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1.")
     return args
-
-
-def download_file(url, destination, minimum_size=1):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = destination.with_name(destination.name + ".download")
-    try:
-        print(f"Downloading {destination.name} to {destination}")
-        with urllib.request.urlopen(url, timeout=60) as response:
-            with temporary_path.open("wb") as output:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-        if temporary_path.stat().st_size < minimum_size:
-            raise RuntimeError(
-                f"Downloaded file is smaller than expected: {temporary_path}"
-            )
-        temporary_path.replace(destination)
-    except Exception:
-        if temporary_path.exists():
-            temporary_path.unlink()
-        raise
-
-
-def ensure_panns_assets():
-    if not AUDIOSET_LABELS_PATH.is_file():
-        download_file(AUDIOSET_LABELS_URL, AUDIOSET_LABELS_PATH)
-    if not PANN_CHECKPOINT_PATH.is_file() or PANN_CHECKPOINT_PATH.stat().st_size < 300_000_000:
-        download_file(CHECKPOINT_URL, PANN_CHECKPOINT_PATH, minimum_size=300_000_000)
 
 
 def load_esc50(dataset_dir):
