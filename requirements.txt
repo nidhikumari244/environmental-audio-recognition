@@ -3,10 +3,10 @@ tensorflow
 librosa
 numpy
 pandas
-scikit-learn
+scikit-learn==1.7.2
 torch
 transformers
-joblib
+joblib==1.6.0
 panns-inference
 matplotlib
 soundfile

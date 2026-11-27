@@ -14,8 +14,5 @@ panns_results/*embeddings.json
 mhubert_results/*features.npy
 mhubert_results/*features.json
 
-# Large PANNs classifier bundle; regenerate with panns_esc50_train.py
-models/panns_esc50_classifier.joblib
-
 # Local scratch files
 Pasted Image

@@ -21,7 +21,7 @@ The evaluation report, fold metrics, and aggregate confusion matrix are in `pann
 - `poster/` - project poster in PDF and editable PowerPoint formats
 - `PANNS_CNN14_ALGORITHM_AND_ARCHITECTURE.pdf` - PANNs CNN14 architecture documentation
 
-The PANNs SVM bundle (`models/panns_esc50_classifier.joblib`) and extracted feature caches are intentionally not stored in Git. The classifier bundle is about 75 MB and can be recreated by running the PANNs training script below. The ESC-50 audio dataset and pretrained PANNs checkpoint are also not included.
+The PANNs SVM bundle (`models/panns_esc50_classifier.joblib`, about 75 MB) is included so the deployed app can use PANNs. The ESC-50 audio dataset, pretrained PANNs checkpoint, and extracted feature caches are not included. When the app starts, `panns-inference` downloads the roughly 312 MB AudioSet checkpoint to the user's home cache if it is missing, so the first startup can take longer and requires internet access.
 
 ## Retrain the multi-kernel model
 
@@ -64,7 +64,7 @@ $env:ESC50_DIR = "C:\path\to\ESC-50"
 python panns_esc50_train.py --batch-size 2
 ```
 
-The first run downloads the AudioSet checkpoint (about 320 MB) and extracts embeddings for all clips; subsequent runs reuse `panns_results\esc50_panns_cnn14_embeddings.npy`. Reduce the batch size to 1 if memory is limited, or use `--recompute-features` to extract again. Re-run the script to evaluate the official folds and save the five fold models; cached embeddings are reused. Metrics are saved to `panns_results\esc50_panns_metrics.json`, the summed confusion matrix to `panns_results\esc50_panns_confusion_matrix.csv`, and the five SVMs to `models\panns_esc50_classifier.joblib`. Fold metrics are from each model's own held-out fold; they are not an evaluation of the five-model app ensemble, which averages probabilities at inference. If the ensemble file exists, Streamlit prefers it over the CNN; the PANNs checkpoint must also be present in `%USERPROFILE%\panns_data`.
+The first training run downloads the AudioSet checkpoint and extracts embeddings for all clips; subsequent runs reuse `panns_results\esc50_panns_cnn14_embeddings.npy`. Reduce the batch size to 1 if memory is limited, or use `--recompute-features` to extract again. The script evaluates the official folds and saves the five fold models to `models\panns_esc50_classifier.joblib`. The reported 92.15% mean accuracy and 92.01% mean macro F1 are from each model's own held-out fold; they are not an independent evaluation of the five-model probability-averaging app ensemble.
 
 ## Local run
 

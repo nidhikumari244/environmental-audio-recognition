@@ -390,12 +390,6 @@ APP_CSS = """
 @st.cache_resource
 def load_model():
     if os.path.exists(PANN_CLASSIFIER_PATH):
-        if not os.path.exists(PANN_CHECKPOINT_PATH):
-            raise FileNotFoundError(
-                "PANNs classifier ensemble exists, but its pretrained checkpoint "
-                f"was not found at {PANN_CHECKPOINT_PATH}. Run panns_esc50_train.py "
-                "once on this machine to download the checkpoint."
-            )
         from panns_inference import AudioTagging
 
         classifier_bundle = joblib.load(PANN_CLASSIFIER_PATH)
@@ -524,7 +518,11 @@ def build_spectrogram_figure(path):
 def display_category_image(label, caption=""):
     image_path = find_category_image(label)
     if image_path:
-        st.image(image_path, caption=caption or prettify_label(label), use_container_width=True)
+        st.image(
+            image_path,
+            caption=caption or prettify_label(label),
+            width="stretch",
+        )
     else:
         st.info(prettify_label(label))
 
@@ -556,7 +554,7 @@ def render_summary_cards(results):
         return
 
     stats = [
-        ("Mean Accuracy", f"{results['mean_accuracy'] * 100:.2f}%"),
+        ("5-Fold CV Accuracy", f"{results['mean_accuracy'] * 100:.2f}%"),
         ("Mean Precision", f"{results['mean_precision_macro'] * 100:.2f}%"),
         ("Mean Recall", f"{results['mean_recall_macro'] * 100:.2f}%"),
         ("Mean F1-Score", f"{results['mean_f1_macro'] * 100:.2f}%"),
@@ -733,9 +731,10 @@ with st.expander("Project Summary", expanded=False):
     )
     if model["backend"] == "panns_ensemble":
         st.caption(
-            "Metrics shown are from official five-fold ESC-50 evaluation; each "
-            "clip appears in a held-out test fold once. App predictions average "
-            "the five saved fold models."
+            "Metrics are the mean scores of five individual models on their "
+            "respective held-out folds; each of the 2,000 clips is tested once. "
+            "The deployed app averages probabilities from these models; that "
+            "combined ensemble has not been independently evaluated."
         )
     if results is not None:
         st.write(f"Mean Accuracy: {results['mean_accuracy']:.4f}")
