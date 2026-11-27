@@ -11,3 +11,6 @@ panns-inference
 matplotlib
 soundfile
 soxr
+fastapi
+uvicorn[standard]
+python-multipart

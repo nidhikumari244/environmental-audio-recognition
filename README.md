@@ -66,6 +66,35 @@ python panns_esc50_train.py --batch-size 2
 
 The first training run downloads the AudioSet checkpoint and extracts embeddings for all clips; subsequent runs reuse `panns_results\esc50_panns_cnn14_embeddings.npy`. Reduce the batch size to 1 if memory is limited, or use `--recompute-features` to extract again. The script evaluates the official folds and saves the five fold models to `models\panns_esc50_classifier.joblib`. The reported 92.15% mean accuracy and 92.01% mean macro F1 are from each model's own held-out fold; they are not an independent evaluation of the five-model probability-averaging app ensemble.
 
+## Interactive React + FastAPI app
+
+The React frontend in `frontend/` connects to the FastAPI service in `backend/`, which runs the same PANNs + SVM model used by the Streamlit app. It supports WAV uploads, prepared demo clips, audio previews, top-five predictions, and fold-level evaluation metrics.
+
+Install the Python dependencies once:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+In the first PowerShell terminal, start the model API from the project root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+In a second terminal, start the React app:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The API documentation is available at `http://127.0.0.1:8000/docs`. On the first prediction, the API downloads the AudioSet labels and PANNs checkpoint if they are not already cached.
+
+For online hosting, deploy the React frontend and FastAPI backend as separate services. Set `VITE_API_BASE_URL` in the frontend to the public API URL, and set `FRONTEND_ORIGINS` in the backend to the frontend's origin. The existing Streamlit app remains available separately.
+
 ## Local run
 
 ```bash
