@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from .agent_workflow import build_investigation_report
 from demo_config import DEMO_SAMPLES
 from panns_assets import PANN_CHECKPOINT_PATH, ensure_panns_assets
 
@@ -26,9 +27,13 @@ METRICS_PATH = PROJECT_DIR / "panns_results" / "esc50_panns_metrics.json"
 SAMPLE_RATE = 32_000
 DURATION_SECONDS = 5
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_INVESTIGATION_SECONDS = 30
+MAX_INVESTIGATION_FILES = 3
+AUDIOSET_SCORE_THRESHOLD = 10.0
+MAX_AUDIOSET_CANDIDATES = 5
 
 app = FastAPI(
-    title="AcoustiSense API",
+    title="NeuroSound API",
     description="Environmental sound recognition using PANNs CNN14 and an SVM ensemble.",
     version="1.0.0",
 )
@@ -66,11 +71,57 @@ def load_runtime():
 
 
 def image_url_for(label):
+    normalized = label.lower().replace(" ", "_").replace("-", "_")
+    aliases = {
+        "bark": "dog",
+        "dog_barking": "dog",
+        "cat_meowing": "cat",
+        "meow": "cat",
+        "vehicle_horn": "car_horn",
+        "horn": "car_horn",
+        "rain_on_surface": "rain",
+        "thunder": "thunderstorm",
+        "baby_cry": "crying_baby",
+        "crying": "crying_baby",
+        "clock": "clock_alarm",
+        "fire": "crackling_fire",
+        "footstep": "footsteps",
+        "sawing": "hand_saw",
+    }
+    image_stem = aliases.get(normalized, normalized)
     for extension in (".jpg", ".jpeg", ".png", ".webp"):
-        image_path = DEMO_IMAGE_DIR / f"{label}{extension}"
+        image_path = DEMO_IMAGE_DIR / f"{image_stem}{extension}"
         if image_path.is_file():
             return f"/demo-images/{image_path.name}"
     return None
+
+
+def audio_set_candidates(scores):
+    return [
+        {
+            **prediction,
+            "source": "PANNs AudioSet",
+            "image_url": image_url_for(prediction["label"]),
+        }
+        for prediction in audio_set_top_predictions(scores)
+        if prediction["probability"] >= AUDIOSET_SCORE_THRESHOLD
+    ]
+
+
+def audio_set_top_predictions(scores):
+    from panns_inference.inference import labels as audioset_labels
+
+    scores = np.asarray(scores).reshape(-1)
+    if scores.size != len(audioset_labels):
+        raise RuntimeError("PANNs returned an unexpected AudioSet score vector.")
+
+    return [
+        {
+            "label": audioset_labels[int(index)],
+            "probability": float(scores[index]) * 100,
+        }
+        for index in np.argsort(scores)[::-1][:MAX_AUDIOSET_CANDIDATES]
+    ]
 
 
 def classify_waveform(waveform):
@@ -81,7 +132,7 @@ def classify_waveform(waveform):
     else:
         waveform = waveform[:sample_count]
 
-    _, embedding = audio_tagger.inference(
+    clipwise_output, embedding = audio_tagger.inference(
         np.expand_dims(waveform.astype(np.float32, copy=False), axis=0)
     )
     classifiers = classifier_bundle["classifiers"]
@@ -104,8 +155,95 @@ def classify_waveform(waveform):
         "confidence": top_predictions[0]["probability"],
         "top_predictions": top_predictions,
         "image_url": image_url_for(predicted_label),
+        "sound_candidates": audio_set_candidates(clipwise_output[0]),
+        "audioset_predictions": audio_set_top_predictions(clipwise_output[0]),
         "processed_seconds": DURATION_SECONDS,
     }
+
+
+def analyze_investigation_waveform(waveform):
+    sample_count = SAMPLE_RATE * DURATION_SECONDS
+    duration_seconds = waveform.size / SAMPLE_RATE
+    segment_count = int(np.ceil(waveform.size / sample_count))
+    segments = []
+
+    for index in range(segment_count):
+        start = index * sample_count
+        end = min(start + sample_count, waveform.size)
+        prediction = classify_waveform(waveform[start:end])
+        segments.append(
+            {
+                "index": index + 1,
+                "start_seconds": round(start / SAMPLE_RATE, 2),
+                "end_seconds": round(end / SAMPLE_RATE, 2),
+                "label": prediction["label"],
+                "confidence": prediction["confidence"],
+                "top_predictions": prediction["top_predictions"],
+                "audioset_predictions": prediction["audioset_predictions"],
+                "image_url": prediction["image_url"],
+                "sound_candidates": prediction["sound_candidates"],
+            }
+        )
+
+    return build_investigation_report(segments, duration_seconds)
+
+
+async def read_investigation_upload(file):
+    if not file.filename or Path(file.filename).suffix.lower() != ".wav":
+        await file.close()
+        raise HTTPException(
+            status_code=415,
+            detail=f"{file.filename or 'Each upload'} must be a WAV audio file.",
+        )
+
+    audio_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    await file.close()
+    if not audio_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{file.filename} is empty.",
+        )
+    if len(audio_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{file.filename} exceeds the 25 MB per-file limit.",
+        )
+
+    try:
+        audio_info = sf.info(io.BytesIO(audio_bytes))
+        duration_seconds = (
+            audio_info.frames / audio_info.samplerate
+            if audio_info.samplerate
+            else 0
+        )
+        if duration_seconds <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{file.filename} contains no audio.",
+            )
+        if duration_seconds > MAX_INVESTIGATION_SECONDS:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"{file.filename} is longer than 30 seconds. "
+                    "Trim the WAV file and try again."
+                ),
+            )
+        waveform, _ = librosa.load(
+            io.BytesIO(audio_bytes), sr=SAMPLE_RATE, mono=True
+        )
+    except (sf.LibsndfileError, ValueError, RuntimeError, EOFError) as error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not decode {file.filename} as a WAV file.",
+        ) from error
+
+    if waveform.size == 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{file.filename} contains no audio.",
+        )
+    return file.filename, waveform
 
 
 @app.get("/api/health")
@@ -180,6 +318,44 @@ async def predict(file: UploadFile = File(...)):
     if waveform.size == 0:
         raise HTTPException(status_code=400, detail="The WAV file contains no audio.")
     return await run_in_threadpool(classify_waveform, waveform)
+
+
+@app.post("/api/agent/analyze")
+async def investigate(file: UploadFile = File(...)):
+    _, waveform = await read_investigation_upload(file)
+    return await run_in_threadpool(analyze_investigation_waveform, waveform)
+
+
+@app.post("/api/agent/analyze-batch")
+async def investigate_batch(files: list[UploadFile] = File(...)):
+    if not files:
+        raise HTTPException(status_code=400, detail="Choose at least one WAV file.")
+    if len(files) > MAX_INVESTIGATION_FILES:
+        for file in files:
+            await file.close()
+        raise HTTPException(
+            status_code=413,
+            detail="Choose no more than three WAV files per investigation.",
+        )
+
+    recordings = []
+    for file in files:
+        filename, waveform = await read_investigation_upload(file)
+        recordings.append((filename, waveform))
+
+    reports = []
+    for filename, waveform in recordings:
+        report = await run_in_threadpool(analyze_investigation_waveform, waveform)
+        reports.append({"filename": filename, "report": report})
+
+    return {
+        "file_count": len(reports),
+        "files": reports,
+        "disclaimer": (
+            "Model-predicted sound candidates are not guaranteed source separation "
+            "or verified events."
+        ),
+    }
 
 
 app.mount(

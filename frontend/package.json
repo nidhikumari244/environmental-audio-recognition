@@ -1,5 +1,5 @@
 {
-  "name": "acoustisense-web",
+  "name": "neurosound-web",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@gradio/client": "^2.9.0",
+    "jspdf": "^4.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

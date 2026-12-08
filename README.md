@@ -1,4 +1,4 @@
-# Environmental Audio Recognition for Surveillance
+# NeuroSound: Deep Learning-Driven Acoustic Monitoring & Surveillance System
 
 A Streamlit environmental-sound recognition app and model-training project built around the ESC-50 dataset. The main experiment uses AudioSet-pretrained PANNs CNN14 to extract audio embeddings, followed by an SVM classifier. The app uses the five saved fold classifiers as a probability-averaging ensemble when the PANNs classifier bundle is available; otherwise, it falls back to the included CNN model.
 
@@ -70,6 +70,8 @@ The first training run downloads the AudioSet checkpoint and extracts embeddings
 
 The React frontend in `frontend/` connects to the FastAPI service in `backend/`, which runs the same PANNs + SVM model used by the Streamlit app. It supports WAV uploads, prepared demo clips, audio previews, top-five predictions, and fold-level evaluation metrics.
 
+The Agent Investigation workflow accepts up to three WAV recordings per run (30 seconds and 25 MB per recording) and classifies each in five-second windows. Select multiple recordings at once or add them in separate picker actions. The React app can also record a microphone clip for up to 30 seconds; microphone access requires HTTPS or localhost, and the clip is converted to WAV in the browser before analysis. Each timestamped sound event gets its own three-part result card, category reference image where available, insight cards, and top-five scores from its model (SVM and PANNs scores remain separate). Results can be downloaded as PDF or CSV. These are model candidates, not source separation or guaranteed detections; category images are references, not generated evidence. The workflow is deterministic, does not call an LLM, and does not retain uploaded audio. Review flags are uncalibrated score heuristics, not safety alerts.
+
 Install the Python dependencies once:
 
 ```powershell
@@ -91,9 +93,26 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The API documentation is available at `http://127.0.0.1:8000/docs`. On the first prediction, the API downloads the AudioSet labels and PANNs checkpoint if they are not already cached.
+Open `http://localhost:5173`. The API documentation is available at `http://127.0.0.1:8000/docs`. On the first prediction, the API downloads the AudioSet labels and PANNs checkpoint if they are not already cached. In Agent Investigation, select up to three WAVs; each is processed sequentially and can be up to 30 seconds/25 MB. Download the combined PDF summary or CSV event list when analysis completes.
 
 For online hosting, deploy the React frontend and FastAPI backend as separate services. Set `VITE_API_BASE_URL` in the frontend to the public API URL, and set `FRONTEND_ORIGINS` in the backend to the frontend's origin. The existing Streamlit app remains available separately.
+
+### Free PANNs deployment with Hugging Face ZeroGPU
+
+The PANNs checkpoint is about 312 MB and inference can exceed the 512 MB memory available on a free Render web service. For a free PANNs-backed demo, use the included Hugging Face ZeroGPU Space package instead of relying on the Render API for inference. Hugging Face currently requires eligible free personal accounts to be in good standing, have a verified email, and be at least 30 days old; free accounts can host up to two ZeroGPU Spaces and receive limited daily GPU time. ZeroGPU can queue, sleep, or reject work after quota is used; it is not unlimited hosting.
+
+1. Install the Hugging Face CLI and Gradio deploy command in a Python environment: `python -m pip install huggingface_hub gradio`.
+2. Create and sign in to a Hugging Face account, then create a new **Gradio Space** and select **ZeroGPU** hardware in its settings.
+3. Package the standalone Space files from this repository:
+
+   ```powershell
+   python tools\package_hf_zero_gpu.py --output "$env:TEMP\neurosound-hf-space"
+   ```
+
+4. Deploy the generated folder using the Hugging Face CLI or upload its contents to the Space. With the CLI, run `gradio deploy` from the generated folder and choose the Space you created.
+5. In the Render static-site settings for the React frontend, set `VITE_HF_SPACE_ID` to `your-huggingface-name/your-space-name`, then trigger a new frontend deploy. Keep `VITE_API_BASE_URL` pointing to the existing API for health, demo audio, and evaluation data.
+
+The React app will send classification and investigation requests to that ZeroGPU Space. The separate Gradio Space also provides a standalone classifier, investigation timeline, and evaluation view. The Render API's existing PANNs endpoints remain available as a fallback, but free Render inference may exceed its memory limit. Do not add a billing method or select paid ZeroGPU hardware if the project must remain free.
 
 ## Local run
 
